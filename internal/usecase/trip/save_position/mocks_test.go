@@ -41,19 +41,19 @@ func (m *MocktripRepository) EXPECT() *MocktripRepositoryMockRecorder {
 	return m.recorder
 }
 
-// GetByID mocks base method.
-func (m *MocktripRepository) GetByID(ctx context.Context, id string) (*model.Trip, error) {
+// GetByIDForUpdate mocks base method.
+func (m *MocktripRepository) GetByIDForUpdate(ctx context.Context, id string) (*model.Trip, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetByID", ctx, id)
+	ret := m.ctrl.Call(m, "GetByIDForUpdate", ctx, id)
 	ret0, _ := ret[0].(*model.Trip)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// GetByID indicates an expected call of GetByID.
-func (mr *MocktripRepositoryMockRecorder) GetByID(ctx, id any) *gomock.Call {
+// GetByIDForUpdate indicates an expected call of GetByIDForUpdate.
+func (mr *MocktripRepositoryMockRecorder) GetByIDForUpdate(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByID", reflect.TypeOf((*MocktripRepository)(nil).GetByID), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByIDForUpdate", reflect.TypeOf((*MocktripRepository)(nil).GetByIDForUpdate), ctx, id)
 }
 
 // SavePosition mocks base method.

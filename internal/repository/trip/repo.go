@@ -58,19 +58,35 @@ func (r *Repository) Save(ctx context.Context, t *model.Trip) error {
 }
 
 func (r *Repository) GetByID(ctx context.Context, id string) (*model.Trip, error) {
+	return r.getByID(ctx, id, false)
+}
+
+func (r *Repository) GetByIDForUpdate(ctx context.Context, id string) (*model.Trip, error) {
+	return r.getByID(ctx, id, true)
+}
+
+func (r *Repository) getByID(ctx context.Context, id string, forUpdate bool) (*model.Trip, error) {
 	q := r.getQuerier(ctx)
 	uid, err := uuid.Parse(id)
 	if err != nil {
 		return nil, domainTrip.ErrTripNotFound
 	}
-	sql, args, err := squirrel.Select(
+
+	psql := squirrel.Select(
 		"id", "user_id", "driver_id", "start_latitude", "start_longitude",
 		"end_latitude", "end_longitude", "price", "status", "started_at", "finished_at",
 		"last_position_at", "created_at", "updated_at",
-	).From("trips").Where(squirrel.Eq{"id": uid}).PlaceholderFormat(squirrel.Dollar).ToSql()
+	).From("trips").Where(squirrel.Eq{"id": uid}).PlaceholderFormat(squirrel.Dollar)
+
+	if forUpdate {
+		psql = psql.Suffix("FOR UPDATE")
+	}
+
+	sql, args, err := psql.ToSql()
 	if err != nil {
 		return nil, fmt.Errorf("build select: %w", err)
 	}
+
 	var t model.Trip
 	err = q.QueryRow(ctx, sql, args...).Scan(
 		&t.ID, &t.UserID, &t.DriverID, &t.StartLatitude, &t.StartLongitude,
@@ -174,6 +190,12 @@ func (r *Repository) GetPositions(ctx context.Context, tripID string) ([]model.P
 	q := r.getQuerier(ctx)
 	uid, err := uuid.Parse(tripID)
 	if err != nil {
+		return nil, domainTrip.ErrTripNotFound
+	}
+
+	var exists bool
+	err = q.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM trips WHERE id = $1)", uid).Scan(&exists)
+	if err != nil || !exists {
 		return nil, domainTrip.ErrTripNotFound
 	}
 

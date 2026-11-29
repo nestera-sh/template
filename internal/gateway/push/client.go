@@ -16,10 +16,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// ErrPushClient — Push Service ответил 4xx: запрос некорректен, повторять бессмысленно.
 var ErrPushClient = errors.New("push service client error")
 
-// ErrPushServer — Push Service ответил 5xx/429/503: временная проблема, можно повторить.
 var ErrPushServer = errors.New("push service server error")
 
 type Client struct {
@@ -44,6 +42,7 @@ type pushRequest struct {
 }
 
 func (c *Client) RequestPosition(ctx context.Context, tripID, driverID string) error {
+
 	ctx, span := c.tracer.Start(ctx, "push.RequestPosition",
 		trace.WithAttributes(
 			attribute.String("push.trip_id", tripID),

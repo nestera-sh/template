@@ -75,7 +75,7 @@ func TestUseCase_Execute(t *testing.T) {
 				Times(1)
 
 			mockRepo.EXPECT().
-				GetByID(gomock.Any(), input.TripID.String()).
+				GetByIDForUpdate(gomock.Any(), input.TripID.String()).
 				Return(tt.trip, tt.getErr).
 				Times(1)
 

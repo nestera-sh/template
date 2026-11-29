@@ -22,7 +22,8 @@ func (u *UseCase) Execute(ctx context.Context, input Input) (*model.Position, er
 	var saved *model.Position
 
 	err := u.tx.Do(ctx, func(ctx context.Context) error {
-		t, err := u.repo.GetByID(ctx, input.TripID.String())
+
+		t, err := u.repo.GetByIDForUpdate(ctx, input.TripID.String())
 		if err != nil {
 			return err
 		}

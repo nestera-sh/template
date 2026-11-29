@@ -31,12 +31,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 	pushClient := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
 
 	baseMetrics, _ := telemetry.NewMetrics()
-
-	posMetrics, err := positions.NewOTelMetrics()
-	var workerMetrics positions.Metrics = &positions.NoopMetrics{}
-	if err == nil {
-		workerMetrics = posMetrics
-	}
+	posMetrics, _ := positions.NewOTelMetrics()
 
 	createUc := createUC.New(tripRepo, txManager, baseMetrics)
 	getUc := getUC.New(tripRepo)
@@ -47,7 +42,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 	scanner := positions.NewScanner(
 		tripRepo,
 		pushClient,
-		workerMetrics,
+		posMetrics,
 		cfg.PositionCheckInterval,
 		cfg.PositionStaleAfter,
 		cfg.PositionWorkers,

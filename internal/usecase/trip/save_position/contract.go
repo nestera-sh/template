@@ -13,7 +13,7 @@ import (
 
 type (
 	tripRepository interface {
-		GetByID(ctx context.Context, id string) (*model.Trip, error)
+		GetByIDForUpdate(ctx context.Context, id string) (*model.Trip, error)
 		SavePosition(ctx context.Context, p *model.Position) error
 	}
 

@@ -124,8 +124,6 @@ func main() {
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Сканер живёт в своём контексте, чтобы можно было остановить его
-	// ПОСЛЕ HTTP-сервера (порядок из п. 5.7).
 	scannerCtx, stopScanner := context.WithCancel(context.Background())
 	defer stopScanner()
 
@@ -142,7 +140,6 @@ func main() {
 		slog.Info("shutting down...")
 	}
 
-	// 1. Сервер перестаёт принимать запросы и дожидается текущих.
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -151,18 +148,14 @@ func main() {
 	}
 	slog.Info("http server stopped")
 
-	// 2. Останавливаем сканер — новые задачи не появляются.
 	stopScanner()
 
-	// 3. Воркеры дорабатывают очередь (внутри Start с таймаутом).
 	select {
 	case <-scannerDone:
-		slog.Info("scanner stopped")
 	case <-time.After(cfg.ShutdownTimeout):
 		slog.Warn("scanner shutdown timeout exceeded")
 	}
 
-	// 4. pool.Close() уже в defer.
 	slog.Info("server stopped")
 }
 

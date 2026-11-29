@@ -3,6 +3,7 @@ package positions
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,11 +80,15 @@ func (s *Scanner) WithTicker(tf tickerFactory) *Scanner {
 }
 
 func (s *Scanner) Start(ctx context.Context, shutdownTimeout time.Duration) {
+
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+
 	s.wg.Add(s.workers)
 	for i := 0; i < s.workers; i++ {
 		go func() {
 			defer s.wg.Done()
-			s.worker(ctx)
+			s.worker(workerCtx)
 		}()
 	}
 
@@ -105,6 +110,7 @@ func (s *Scanner) Start(ctx context.Context, shutdownTimeout time.Duration) {
 		slog.Info("scanner stopped")
 	case <-time.After(shutdownTimeout):
 		slog.Warn("scanner: shutdown timeout exceeded, some workers still running")
+		workerCancel()
 	}
 }
 
@@ -133,7 +139,9 @@ func (s *Scanner) scan(ctx context.Context) {
 		s.mu.Lock()
 		if s.inQueue[tripID] {
 			s.mu.Unlock()
-			s.metrics.IncStaleCheck(ctx, "duplicate")
+			if s.metrics != nil {
+				s.metrics.IncStaleCheck(ctx, "duplicate")
+			}
 			continue
 		}
 		s.inQueue[tripID] = true
@@ -141,58 +149,85 @@ func (s *Scanner) scan(ctx context.Context) {
 
 		select {
 		case s.queue <- t:
-			s.metrics.IncStaleCheck(ctx, "queued")
-			s.metrics.SetQueueSize(ctx, int64(len(s.queue)))
+			if s.metrics != nil {
+				s.metrics.IncStaleCheck(ctx, "queued")
+				s.metrics.SetQueueSize(ctx, int64(len(s.queue)))
+			}
 		default:
 			s.mu.Lock()
 			delete(s.inQueue, tripID)
 			s.mu.Unlock()
 			slog.Warn("scanner: queue full, dropping trip", "trip_id", tripID)
-			s.metrics.IncStaleCheck(ctx, "dropped")
+			if s.metrics != nil {
+				s.metrics.IncStaleCheck(ctx, "dropped")
+			}
 		}
 	}
 }
 
 func (s *Scanner) worker(ctx context.Context) {
 	for t := range s.queue {
-		s.metrics.SetQueueSize(context.Background(), int64(len(s.queue)))
+		s.processTask(ctx, t)
+	}
+}
 
-		tripID := t.ID.String()
-
-		s.mu.Lock()
-		_, exists := s.inQueue[tripID]
-		s.mu.Unlock()
-		if !exists {
-			continue
+func (s *Scanner) processTask(ctx context.Context, t *model.Trip) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("worker: panic recovered", "panic", r, "stack", string(debug.Stack()))
+			s.mu.Lock()
+			delete(s.inQueue, t.ID.String())
+			s.mu.Unlock()
 		}
+	}()
 
-		active := s.activeWorkers.Add(1)
+	if s.metrics != nil {
+		s.metrics.SetQueueSize(context.Background(), int64(len(s.queue)))
+	}
+
+	tripID := t.ID.String()
+
+	s.mu.Lock()
+	_, exists := s.inQueue[tripID]
+	s.mu.Unlock()
+	if !exists {
+		return
+	}
+
+	active := s.activeWorkers.Add(1)
+	if s.metrics != nil {
 		s.metrics.SetWorkersActive(context.Background(), active)
+	}
 
-		start := time.Now()
-		pushCtx, cancel := context.WithTimeout(ctx, s.pushTimeout)
-		err := s.pusher.RequestPosition(pushCtx, tripID, t.DriverID.String())
-		cancel()
-		duration := time.Since(start)
+	start := time.Now()
+	pushCtx, cancel := context.WithTimeout(ctx, s.pushTimeout)
+	err := s.pusher.RequestPosition(pushCtx, tripID, t.DriverID.String())
+	cancel()
+	duration := time.Since(start)
 
-		metricCtx := context.Background()
-		if err != nil {
-			slog.Warn("worker: push failed", "trip_id", tripID, "err", err)
+	metricCtx := context.Background()
+	if err != nil {
+		slog.Warn("worker: push failed", "trip_id", tripID, "err", err)
+		if s.metrics != nil {
 			s.metrics.IncPositionRequest(metricCtx, "error")
 			s.metrics.IncPositionRequestDuration(metricCtx, "error", duration)
-		} else {
-			slog.Info("worker: position requested", "trip_id", tripID)
+		}
+	} else {
+		slog.Info("worker: position requested", "trip_id", tripID)
+		if s.metrics != nil {
 			s.metrics.IncPositionRequest(metricCtx, "success")
 			s.metrics.IncPositionRequestDuration(metricCtx, "success", duration)
 		}
-
-		active = s.activeWorkers.Add(-1)
-		s.metrics.SetWorkersActive(metricCtx, active)
-
-		s.mu.Lock()
-		delete(s.inQueue, tripID)
-		s.mu.Unlock()
 	}
+
+	active = s.activeWorkers.Add(-1)
+	if s.metrics != nil {
+		s.metrics.SetWorkersActive(metricCtx, active)
+	}
+
+	s.mu.Lock()
+	delete(s.inQueue, tripID)
+	s.mu.Unlock()
 }
 
 func (s *Scanner) CancelTask(tripID string) {
