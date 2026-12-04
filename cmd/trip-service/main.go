@@ -22,6 +22,8 @@ import (
 	createHandler "github.com/nestera-sh/template/internal/http/trip/create"
 	finishHandler "github.com/nestera-sh/template/internal/http/trip/finish"
 	getHandler "github.com/nestera-sh/template/internal/http/trip/get"
+	getPosHandler "github.com/nestera-sh/template/internal/http/trip/get_positions"
+	savePosHandler "github.com/nestera-sh/template/internal/http/trip/save_position"
 	"github.com/nestera-sh/template/internal/infra/postgres"
 	"github.com/nestera-sh/template/internal/infra/telemetry"
 )
@@ -63,6 +65,8 @@ func main() {
 	createH := createHandler.New(cnt.CreateTrip)
 	getH := getHandler.New(cnt.GetTrip)
 	finishH := finishHandler.New(cnt.FinishTrip)
+	savePosH := savePosHandler.New(cnt.SavePosition, cnt.Scanner.CancelTask)
+	getPosH := getPosHandler.New(cnt.GetPositions)
 
 	mux := chi.NewRouter()
 	mux.Use(appMiddleware.Recover)
@@ -93,6 +97,13 @@ func main() {
 		},
 	})
 
+	mux.Post("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) {
+		savePosH.ServeHTTP(w, r, chi.URLParam(r, "tripId"))
+	})
+	mux.Get("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) {
+		getPosH.ServeHTTP(w, r, chi.URLParam(r, "tripId"))
+	})
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           mux,
@@ -110,23 +121,41 @@ func main() {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	scannerCtx, stopScanner := context.WithCancel(context.Background())
+	defer stopScanner()
+
+	scannerDone := make(chan struct{})
+	go func() {
+		defer close(scannerDone)
+		cnt.Scanner.Start(scannerCtx, cfg.ShutdownTimeout)
+	}()
 
 	select {
 	case err := <-serverErr:
 		slog.Error("server failed", "err", err)
-	case <-ctx.Done():
+	case <-sigCtx.Done():
 		slog.Info("shutting down...")
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("graceful shutdown failed", "err", err)
 		_ = srv.Close()
 	}
+	slog.Info("http server stopped")
+
+	stopScanner()
+
+	select {
+	case <-scannerDone:
+	case <-time.After(cfg.ShutdownTimeout):
+		slog.Warn("scanner shutdown timeout exceeded")
+	}
+
 	slog.Info("server stopped")
 }
 
