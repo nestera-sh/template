@@ -10,8 +10,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/segmentio/kafka-go"
 
+	"github.com/nestera-sh/template/internal/model"
 	createUC "github.com/nestera-sh/template/internal/usecase/trip/create"
 )
+
+//go:generate go run go.uber.org/mock/mockgen -source=consumer.go -destination=mocks_test.go -package=tripcommands_test
 
 type tripRepo interface {
 	SaveCommand(ctx context.Context, commandID uuid.UUID, tripID string) (bool, error)
@@ -25,19 +28,23 @@ type Metrics interface {
 	IncCommandsConsumed(ctx context.Context, result string)
 }
 
+type createUseCase interface {
+	Execute(ctx context.Context, input createUC.CreateTripInput) (*model.Trip, error)
+}
+
 type Consumer struct {
-	reader    *kafka.Reader
-	dlqWriter *kafka.Writer
-	createUC  *createUC.UseCase
-	repo      tripRepo
-	txMgr     txManager
-	metrics   Metrics
+	reader        *kafka.Reader
+	dlqWriter     *kafka.Writer
+	createUseCase createUseCase
+	repo          tripRepo
+	txMgr         txManager
+	metrics       Metrics
 }
 
 func NewConsumer(
 	brokers []string,
 	topic, dlqTopic, group string,
-	createUC *createUC.UseCase,
+	uc createUseCase,
 	repo tripRepo,
 	txMgr txManager,
 	metrics Metrics,
@@ -55,12 +62,12 @@ func NewConsumer(
 		Balancer: &kafka.LeastBytes{},
 	}
 	return &Consumer{
-		reader:    reader,
-		dlqWriter: dlqWriter,
-		createUC:  createUC,
-		repo:      repo,
-		txMgr:     txMgr,
-		metrics:   metrics,
+		reader:        reader,
+		dlqWriter:     dlqWriter,
+		createUseCase: uc,
+		repo:          repo,
+		txMgr:         txMgr,
+		metrics:       metrics,
 	}
 }
 
@@ -127,7 +134,7 @@ func (c *Consumer) ProcessMessage(ctx context.Context, body []byte) error {
 			return nil
 		}
 
-		t, err := c.createUC.Execute(ctx, createUC.CreateTripInput{
+		t, err := c.createUseCase.Execute(ctx, createUC.CreateTripInput{
 			UserID:         cmd.UserID,
 			DriverID:       cmd.DriverID,
 			StartLatitude:  cmd.StartPoint.Latitude,
@@ -142,7 +149,6 @@ func (c *Consumer) ProcessMessage(ctx context.Context, body []byte) error {
 		newTripID = t.ID.String()
 		return nil
 	})
-
 	if err != nil {
 		if c.metrics != nil {
 			c.metrics.IncCommandsConsumed(ctx, "dlq")
@@ -157,11 +163,14 @@ func (c *Consumer) ProcessMessage(ctx context.Context, body []byte) error {
 }
 
 func (c *Consumer) SendToDLQ(ctx context.Context, msg kafka.Message, err error) {
-	headers := append(msg.Headers,
+	headers := make([]kafka.Header, 0, len(msg.Headers)+5)
+	headers = append(headers, msg.Headers...)
+
+	headers = append(headers,
 		kafka.Header{Key: "dlq.reason", Value: []byte("handle_error")},
 		kafka.Header{Key: "dlq.error", Value: []byte(err.Error())},
 		kafka.Header{Key: "dlq.original_topic", Value: []byte(msg.Topic)},
-		kafka.Header{Key: "dlq.original_offset", Value: []byte(fmt.Sprintf("%d", msg.Offset))},
+		kafka.Header{Key: "dlq.original_offset", Value: fmt.Appendf(nil, "%d", msg.Offset)},
 		kafka.Header{Key: "dlq.occurred_at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
 	dlqMsg := kafka.Message{Key: msg.Key, Value: msg.Value, Headers: headers}

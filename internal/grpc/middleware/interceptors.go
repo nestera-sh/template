@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-func RecoverInterceptor(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
+func RecoverInterceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("panic recovered in gRPC", "panic", r, "stack", string(debug.Stack()))

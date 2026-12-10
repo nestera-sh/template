@@ -63,3 +63,5 @@ func (p *Producer) PublishTripCompleted(ctx context.Context, tripID string) erro
 
 	return nil
 }
+
+// йоу

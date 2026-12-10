@@ -52,7 +52,7 @@ func main() {
 	pool, err := postgres.New(context.Background(), cfg.DatabaseURL, cfg.DatabaseMaxConns, cfg.DatabaseMinConns, cfg.DatabaseConnectTimeout, cfg.DatabaseMaxConnLifetime)
 	if err != nil {
 		slog.Error("connect to db", "err", err)
-		os.Exit(1)
+		return
 	}
 	defer pool.Close()
 
@@ -60,7 +60,6 @@ func main() {
 	defer cnt.Producer.Close()
 	defer cnt.PushClient.Close()
 
-	// --- HTTP ---
 	createH := createHandler.New(cnt.CreateTrip)
 	getH := getHandler.New(cnt.GetTrip)
 	finishH := finishHandler.New(cnt.FinishTrip)
@@ -99,7 +98,6 @@ func main() {
 		}
 	}()
 
-	// --- gRPC ---
 	grpcSrv := grpc.NewServer(grpc.ChainUnaryInterceptor(grpcMiddleware.RecoverInterceptor, grpcMiddleware.LoggingInterceptor))
 	pb.RegisterTripServiceServer(grpcSrv, cnt.GrpcServer)
 	reflection.Register(grpcSrv)
@@ -116,7 +114,6 @@ func main() {
 		}
 	}()
 
-	// --- Background components ---
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -174,12 +171,15 @@ type tripServer struct {
 
 func (s *tripServer) Health(w http.ResponseWriter, r *http.Request) { httpHealth.Health(w, r) }
 func (s *tripServer) Ready(w http.ResponseWriter, r *http.Request)  { httpHealth.Ready(w, r, s.pool) }
+
 func (s *tripServer) CreateTrip(w http.ResponseWriter, r *http.Request, _ api.CreateTripParams) {
 	s.createH.ServeHTTP(w, r)
 }
+
 func (s *tripServer) GetTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	s.getH.ServeHTTP(w, r, tripID.String())
 }
+
 func (s *tripServer) FinishTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	s.finishH.ServeHTTP(w, r, tripID.String())
 }

@@ -33,10 +33,10 @@ func (c *GRPCClient) Close() error {
 }
 
 func (c *GRPCClient) RequestPosition(ctx context.Context, tripID, driverID string) error {
-	req := &pb.PushRequest{
+	req := &pb.SendPushRequest{
 		RequestId:   tripID,
 		RecipientId: driverID,
-		Kind:        pb.PushKind_REQUEST_POSITION,
+		Kind:        pb.PushKind_PUSH_KIND_REQUEST_POSITION,
 		Data:        map[string]string{"trip_id": tripID},
 	}
 

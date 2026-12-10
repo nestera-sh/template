@@ -58,8 +58,9 @@ func (u *UseCase) Execute(ctx context.Context, id string) (*model.Trip, error) {
 	}
 
 	if u.publisher != nil {
+		pubCtx := context.WithoutCancel(ctx)
 		go func() {
-			if err := u.publisher.PublishTripCompleted(context.Background(), id); err != nil {
+			if err := u.publisher.PublishTripCompleted(pubCtx, id); err != nil {
 				fmt.Printf("failed to publish event: %v\n", err)
 			}
 		}()

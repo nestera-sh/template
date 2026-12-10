@@ -237,7 +237,7 @@ const file_push_v1_push_proto_rawDesc = "" +
 	"\x16PUSH_KIND_TRIP_CREATED\x10\x02\x12\x1c\n" +
 	"\x18PUSH_KIND_TRIP_COMPLETED\x10\x032\\\n" +
 	"\vPushService\x12M\n" +
-	"\bSendPush\x12\x1f.tripgo.push.v1.SendPushRequest\x1a .tripgo.push.v1.SendPushResponseB>Z<github.com/course-go-autumn-2026/homework/gen/push/v1;pushv1b\x06proto3"
+	"\bSendPush\x12\x1f.tripgo.push.v1.SendPushRequest\x1a .tripgo.push.v1.SendPushResponseBBZ@github.com/nestera-sh/template/internal/generated/push/v1;pushv1b\x06proto3"
 
 var (
 	file_push_v1_push_proto_rawDescOnce sync.Once
