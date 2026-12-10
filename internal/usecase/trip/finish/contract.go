@@ -22,4 +22,8 @@ type (
 	metrics interface {
 		IncTripsCompleted(ctx context.Context)
 	}
+
+	publisher interface {
+		PublishTripCompleted(ctx context.Context, tripID string) error
+	}
 )

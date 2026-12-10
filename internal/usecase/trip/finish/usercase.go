@@ -10,16 +10,18 @@ import (
 )
 
 type UseCase struct {
-	tripRepo tripRepository
-	txMgr    txManager
-	metrics  metrics
+	tripRepo  tripRepository
+	txMgr     txManager
+	metrics   metrics
+	publisher publisher
 }
 
-func New(tripRepo tripRepository, txMgr txManager, metrics metrics) *UseCase {
+func New(tripRepo tripRepository, txMgr txManager, metrics metrics, pub publisher) *UseCase {
 	return &UseCase{
-		tripRepo: tripRepo,
-		txMgr:    txMgr,
-		metrics:  metrics,
+		tripRepo:  tripRepo,
+		txMgr:     txMgr,
+		metrics:   metrics,
+		publisher: pub,
 	}
 }
 
@@ -53,6 +55,14 @@ func (u *UseCase) Execute(ctx context.Context, id string) (*model.Trip, error) {
 
 	if u.metrics != nil {
 		u.metrics.IncTripsCompleted(ctx)
+	}
+
+	if u.publisher != nil {
+		go func() {
+			if err := u.publisher.PublishTripCompleted(context.Background(), id); err != nil {
+				fmt.Printf("failed to publish event: %v\n", err)
+			}
+		}()
 	}
 
 	return finishedTrip, nil

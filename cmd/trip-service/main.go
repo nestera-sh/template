@@ -21,6 +21,7 @@ import (
 	"github.com/nestera-sh/template/internal/container"
 	api "github.com/nestera-sh/template/internal/generated"
 	pb "github.com/nestera-sh/template/internal/generated/trip/v1"
+	grpcMiddleware "github.com/nestera-sh/template/internal/grpc/middleware"
 	httpHealth "github.com/nestera-sh/template/internal/http"
 	appMiddleware "github.com/nestera-sh/template/internal/http/middleware"
 	createHandler "github.com/nestera-sh/template/internal/http/trip/create"
@@ -46,18 +47,9 @@ func main() {
 		slog.Error("init telemetry", "err", err)
 		os.Exit(1)
 	}
-	defer func() {
-		_ = shutdownTelemetry(context.Background())
-	}()
+	defer func() { _ = shutdownTelemetry(context.Background()) }()
 
-	pool, err := postgres.New(
-		context.Background(),
-		cfg.DatabaseURL,
-		cfg.DatabaseMaxConns,
-		cfg.DatabaseMinConns,
-		cfg.DatabaseConnectTimeout,
-		cfg.DatabaseMaxConnLifetime,
-	)
+	pool, err := postgres.New(context.Background(), cfg.DatabaseURL, cfg.DatabaseMaxConns, cfg.DatabaseMinConns, cfg.DatabaseConnectTimeout, cfg.DatabaseMaxConnLifetime)
 	if err != nil {
 		slog.Error("connect to db", "err", err)
 		os.Exit(1)
@@ -65,7 +57,10 @@ func main() {
 	defer pool.Close()
 
 	cnt := container.New(pool, cfg)
+	defer cnt.Producer.Close()
+	defer cnt.PushClient.Close()
 
+	// --- HTTP ---
 	createH := createHandler.New(cnt.CreateTrip)
 	getH := getHandler.New(cnt.GetTrip)
 	finishH := finishHandler.New(cnt.FinishTrip)
@@ -80,44 +75,32 @@ func main() {
 	mux.Get("/health", httpHealth.Health)
 	mux.Get("/ready", func(w http.ResponseWriter, r *http.Request) { httpHealth.Ready(w, r, pool) })
 
-	api.HandlerWithOptions(&tripServer{
-		createH: createH,
-		getH:    getH,
-		finishH: finishH,
-		pool:    pool,
-	}, api.ChiServerOptions{
+	api.HandlerWithOptions(&tripServer{createH: createH, getH: getH, finishH: finishH, pool: pool}, api.ChiServerOptions{
 		BaseRouter: mux,
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(api.Problem{
-				Type:     "https://tripgo.example/problems/invalid-request",
-				Title:    "Invalid request",
-				Status:   http.StatusBadRequest,
-				Code:     "invalid_request",
-				Detail:   strPtr(err.Error()),
-				Instance: strPtr(r.URL.Path),
+				Type: "https://tripgo.example/problems/invalid-request", Title: "Invalid request",
+				Status: http.StatusBadRequest, Code: "invalid_request", Detail: strPtr(err.Error()), Instance: strPtr(r.URL.Path),
 			})
 		},
 	})
 
-	mux.Post("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) {
-		savePosH.ServeHTTP(w, r, chi.URLParam(r, "tripId"))
-	})
-	mux.Get("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) {
-		getPosH.ServeHTTP(w, r, chi.URLParam(r, "tripId"))
-	})
+	mux.Post("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) { savePosH.ServeHTTP(w, r, chi.URLParam(r, "tripId")) })
+	mux.Get("/api/v1/trips/{tripId}/positions", func(w http.ResponseWriter, r *http.Request) { getPosH.ServeHTTP(w, r, chi.URLParam(r, "tripId")) })
 
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           mux,
-		ReadTimeout:       5 * time.Second,
-		ReadHeaderTimeout: 2 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadTimeout: 5 * time.Second, ReadHeaderTimeout: 2 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 
-	grpcSrv := grpc.NewServer()
+	go func() {
+		slog.Info("starting HTTP server", "addr", cfg.HTTPAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("HTTP server failed", "err", err)
+		}
+	}()
+
+	// --- gRPC ---
+	grpcSrv := grpc.NewServer(grpc.ChainUnaryInterceptor(grpcMiddleware.RecoverInterceptor, grpcMiddleware.LoggingInterceptor))
 	pb.RegisterTripServiceServer(grpcSrv, cnt.GrpcServer)
 	reflection.Register(grpcSrv)
 
@@ -125,7 +108,7 @@ func main() {
 		lis, err := net.Listen("tcp", cfg.GRPCAddr)
 		if err != nil {
 			slog.Error("failed to listen gRPC", "err", err)
-			os.Exit(1)
+			return
 		}
 		slog.Info("starting gRPC server", "addr", cfg.GRPCAddr)
 		if err := grpcSrv.Serve(lis); err != nil {
@@ -133,38 +116,34 @@ func main() {
 		}
 	}()
 
-	serverErr := make(chan error, 1)
-	go func() {
-		slog.Info("starting HTTP server", "addr", cfg.HTTPAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErr <- err
-		}
-	}()
-
+	// --- Background components ---
 	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	scannerCtx, stopScanner := context.WithCancel(context.Background())
 	defer stopScanner()
-
 	scannerDone := make(chan struct{})
 	go func() {
 		defer close(scannerDone)
 		cnt.Scanner.Start(scannerCtx, cfg.ShutdownTimeout)
 	}()
 
-	select {
-	case err := <-serverErr:
-		slog.Error("server failed", "err", err)
-	case <-sigCtx.Done():
-		slog.Info("shutting down...")
-	}
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
+	defer stopConsumer()
+	consumerDone := make(chan struct{})
+	go func() {
+		defer close(consumerDone)
+		cnt.Consumer.Start(consumerCtx)
+	}()
+
+	<-sigCtx.Done()
+	slog.Info("shutting down...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
+
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("graceful shutdown failed", "err", err)
-		_ = srv.Close()
+		slog.Error("http shutdown failed", "err", err)
 	}
 	slog.Info("http server stopped")
 
@@ -172,11 +151,13 @@ func main() {
 	slog.Info("gRPC server stopped")
 
 	stopScanner()
-	select {
-	case <-scannerDone:
-	case <-time.After(cfg.ShutdownTimeout):
-		slog.Warn("scanner shutdown timeout exceeded")
-	}
+	<-scannerDone
+	slog.Info("scanner stopped")
+
+	stopConsumer()
+	<-consumerDone
+	_ = cnt.Consumer.Close()
+	slog.Info("consumer stopped")
 
 	slog.Info("server stopped")
 }
@@ -193,15 +174,12 @@ type tripServer struct {
 
 func (s *tripServer) Health(w http.ResponseWriter, r *http.Request) { httpHealth.Health(w, r) }
 func (s *tripServer) Ready(w http.ResponseWriter, r *http.Request)  { httpHealth.Ready(w, r, s.pool) }
-
 func (s *tripServer) CreateTrip(w http.ResponseWriter, r *http.Request, _ api.CreateTripParams) {
 	s.createH.ServeHTTP(w, r)
 }
-
 func (s *tripServer) GetTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	s.getH.ServeHTTP(w, r, tripID.String())
 }
-
 func (s *tripServer) FinishTrip(w http.ResponseWriter, r *http.Request, tripID api.TripId) {
 	s.finishH.ServeHTTP(w, r, tripID.String())
 }

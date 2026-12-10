@@ -1,11 +1,15 @@
 package container
 
 import (
+	"strings"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nestera-sh/template/internal/config"
+	"github.com/nestera-sh/template/internal/consumer/tripcommands"
 	"github.com/nestera-sh/template/internal/gateway/push"
 	grpcTrip "github.com/nestera-sh/template/internal/grpc/trip"
+	"github.com/nestera-sh/template/internal/infra/kafka"
 	"github.com/nestera-sh/template/internal/infra/postgres/transaction"
 	"github.com/nestera-sh/template/internal/infra/telemetry"
 	"github.com/nestera-sh/template/internal/repository/trip"
@@ -25,19 +29,26 @@ type Container struct {
 	GetPositions *getPosUC.UseCase
 	Scanner      *positions.Scanner
 	GrpcServer   *grpcTrip.Server
+	Consumer     *tripcommands.Consumer
+	Producer     *kafka.Producer
+	PushClient   *push.GRPCClient
 }
 
 func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 	txManager := transaction.NewManager(pool)
 	tripRepo := trip.NewRepository(pool)
-	pushClient := push.NewClient(cfg.PushHTTPURL, cfg.PushRequestTimeout)
+
+	brokers := strings.Split(cfg.BrokerBrokers, ",")
+	producer := kafka.NewProducer(brokers, cfg.TripEventsTopic)
+
+	pushClient, _ := push.NewGRPCClient(cfg.PushGRPCAddr)
 
 	baseMetrics, _ := telemetry.NewMetrics()
 	posMetrics, _ := positions.NewOTelMetrics()
 
 	createUc := createUC.New(tripRepo, txManager, baseMetrics)
 	getUc := getUC.New(tripRepo)
-	finishUc := finishUC.New(tripRepo, txManager, baseMetrics)
+	finishUc := finishUC.New(tripRepo, txManager, baseMetrics, producer)
 	savePosUc := savePosUC.New(tripRepo, txManager, baseMetrics)
 	getPosUc := getPosUC.New(tripRepo)
 
@@ -54,6 +65,17 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 
 	grpcSrv := grpcTrip.New(createUc, getUc, finishUc, savePosUc, getPosUc)
 
+	consumer := tripcommands.NewConsumer(
+		brokers,
+		cfg.TripCommandsTopic,
+		cfg.TripCommandsDLQTopic,
+		cfg.ConsumerGroup,
+		createUc,
+		tripRepo,
+		txManager,
+		baseMetrics,
+	)
+
 	return &Container{
 		CreateTrip:   createUc,
 		GetTrip:      getUc,
@@ -62,5 +84,8 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 		GetPositions: getPosUc,
 		Scanner:      scanner,
 		GrpcServer:   grpcSrv,
+		Consumer:     consumer,
+		Producer:     producer,
+		PushClient:   pushClient,
 	}
 }
