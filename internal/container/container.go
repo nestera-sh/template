@@ -5,6 +5,7 @@ import (
 
 	"github.com/nestera-sh/template/internal/config"
 	"github.com/nestera-sh/template/internal/gateway/push"
+	grpcTrip "github.com/nestera-sh/template/internal/grpc/trip"
 	"github.com/nestera-sh/template/internal/infra/postgres/transaction"
 	"github.com/nestera-sh/template/internal/infra/telemetry"
 	"github.com/nestera-sh/template/internal/repository/trip"
@@ -23,6 +24,7 @@ type Container struct {
 	SavePosition *savePosUC.UseCase
 	GetPositions *getPosUC.UseCase
 	Scanner      *positions.Scanner
+	GrpcServer   *grpcTrip.Server
 }
 
 func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
@@ -50,6 +52,8 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 		cfg.PushRequestTimeout,
 	)
 
+	grpcSrv := grpcTrip.New(createUc, getUc, finishUc, savePosUc, getPosUc)
+
 	return &Container{
 		CreateTrip:   createUc,
 		GetTrip:      getUc,
@@ -57,5 +61,6 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 		SavePosition: savePosUc,
 		GetPositions: getPosUc,
 		Scanner:      scanner,
+		GrpcServer:   grpcSrv,
 	}
 }

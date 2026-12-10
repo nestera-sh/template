@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -13,10 +14,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
 
 	"github.com/nestera-sh/template/internal/config"
 	"github.com/nestera-sh/template/internal/container"
 	api "github.com/nestera-sh/template/internal/generated"
+	pb "github.com/nestera-sh/template/internal/generated/trip/v1"
 	httpHealth "github.com/nestera-sh/template/internal/http"
 	appMiddleware "github.com/nestera-sh/template/internal/http/middleware"
 	createHandler "github.com/nestera-sh/template/internal/http/trip/create"
@@ -56,7 +60,7 @@ func main() {
 	)
 	if err != nil {
 		slog.Error("connect to db", "err", err)
-		return
+		os.Exit(1)
 	}
 	defer pool.Close()
 
@@ -113,9 +117,25 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	grpcSrv := grpc.NewServer()
+	pb.RegisterTripServiceServer(grpcSrv, cnt.GrpcServer)
+	reflection.Register(grpcSrv)
+
+	go func() {
+		lis, err := net.Listen("tcp", cfg.GRPCAddr)
+		if err != nil {
+			slog.Error("failed to listen gRPC", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("starting gRPC server", "addr", cfg.GRPCAddr)
+		if err := grpcSrv.Serve(lis); err != nil {
+			slog.Error("gRPC server failed", "err", err)
+		}
+	}()
+
 	serverErr := make(chan error, 1)
 	go func() {
-		slog.Info("starting server", "addr", cfg.HTTPAddr)
+		slog.Info("starting HTTP server", "addr", cfg.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
@@ -148,8 +168,10 @@ func main() {
 	}
 	slog.Info("http server stopped")
 
-	stopScanner()
+	grpcSrv.GracefulStop()
+	slog.Info("gRPC server stopped")
 
+	stopScanner()
 	select {
 	case <-scannerDone:
 	case <-time.After(cfg.ShutdownTimeout):
