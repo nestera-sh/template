@@ -42,7 +42,6 @@ type pushRequest struct {
 }
 
 func (c *Client) RequestPosition(ctx context.Context, tripID, driverID string) error {
-
 	ctx, span := c.tracer.Start(ctx, "push.RequestPosition",
 		trace.WithAttributes(
 			attribute.String("push.trip_id", tripID),
