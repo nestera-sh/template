@@ -80,7 +80,6 @@ func (s *Scanner) WithTicker(tf tickerFactory) *Scanner {
 }
 
 func (s *Scanner) Start(ctx context.Context, shutdownTimeout time.Duration) {
-
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	defer workerCancel()
 
@@ -235,3 +234,5 @@ func (s *Scanner) CancelTask(tripID string) {
 	defer s.mu.Unlock()
 	delete(s.inQueue, tripID)
 }
+
+// тардис

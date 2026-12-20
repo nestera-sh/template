@@ -74,7 +74,7 @@ func TestUseCase_Execute(t *testing.T) {
 					Times(1)
 			}
 
-			uc := finishUC.New(mockRepo, mockTx, nil)
+			uc := finishUC.New(mockRepo, mockTx, nil, nil)
 			got, err := uc.Execute(context.Background(), "123")
 
 			if tt.wantErr != nil {
