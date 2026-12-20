@@ -62,6 +62,11 @@ func (u *UseCase) Execute(ctx context.Context, id string) (*model.Trip, error) {
 		go func() {
 			if err := u.publisher.PublishTripCompleted(pubCtx, id); err != nil {
 				fmt.Printf("failed to publish event: %v\n", err)
+				if u.metrics != nil {
+					u.metrics.IncEventsPublished(pubCtx, "trip.completed", "error")
+				}
+			} else {
+				u.metrics.IncEventsPublished(pubCtx, "trip.completed", "ok")
 			}
 		}()
 	}

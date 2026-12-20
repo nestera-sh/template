@@ -15,6 +15,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/joho/godotenv"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
 	"github.com/nestera-sh/template/internal/config"
@@ -102,6 +104,10 @@ func main() {
 	pb.RegisterTripServiceServer(grpcSrv, cnt.GrpcServer)
 	reflection.Register(grpcSrv)
 
+	healthSrv := health.NewServer()
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
+
 	go func() {
 		lis, err := net.Listen("tcp", cfg.GRPCAddr)
 		if err != nil {
@@ -133,6 +139,14 @@ func main() {
 		cnt.Consumer.Start(consumerCtx)
 	}()
 
+	lagCtx, stopLagMonitor := context.WithCancel(context.Background())
+	defer stopLagMonitor()
+	lagDone := make(chan struct{})
+	go func() {
+		defer close(lagDone)
+		cnt.LagMonitor.Start(lagCtx)
+	}()
+
 	<-sigCtx.Done()
 	slog.Info("shutting down...")
 
@@ -155,6 +169,10 @@ func main() {
 	<-consumerDone
 	_ = cnt.Consumer.Close()
 	slog.Info("consumer stopped")
+
+	stopLagMonitor()
+	<-lagDone
+	slog.Info("lag monitor stopped")
 
 	slog.Info("server stopped")
 }

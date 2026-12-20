@@ -21,6 +21,7 @@ type (
 
 	metrics interface {
 		IncTripsCompleted(ctx context.Context)
+		IncEventsPublished(ctx context.Context, eventType, result string)
 	}
 
 	publisher interface {

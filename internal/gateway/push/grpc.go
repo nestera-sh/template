@@ -3,6 +3,7 @@ package push
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -13,18 +14,20 @@ import (
 )
 
 type GRPCClient struct {
-	conn   *grpc.ClientConn
-	client pb.PushServiceClient
+	conn    *grpc.ClientConn
+	client  pb.PushServiceClient
+	timeout time.Duration
 }
 
-func NewGRPCClient(addr string) (*GRPCClient, error) {
+func NewGRPCClient(addr string, timeout time.Duration) (*GRPCClient, error) {
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, fmt.Errorf("connect to push grpc: %w", err)
 	}
 	return &GRPCClient{
-		conn:   conn,
-		client: pb.NewPushServiceClient(conn),
+		conn:    conn,
+		client:  pb.NewPushServiceClient(conn),
+		timeout: timeout,
 	}, nil
 }
 
@@ -33,6 +36,9 @@ func (c *GRPCClient) Close() error {
 }
 
 func (c *GRPCClient) RequestPosition(ctx context.Context, tripID, driverID string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
 	req := &pb.SendPushRequest{
 		RequestId:   tripID,
 		RecipientId: driverID,

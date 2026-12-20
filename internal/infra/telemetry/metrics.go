@@ -16,6 +16,7 @@ type Metrics struct {
 
 	eventsPublished  metric.Int64Counter
 	commandsConsumed metric.Int64Counter
+	consumerLag      metric.Int64Gauge
 }
 
 func NewMetrics() (*Metrics, error) {
@@ -46,6 +47,10 @@ func NewMetrics() (*Metrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	consumerLag, err := meter.Int64Gauge("tripgo.consumer.lag")
+	if err != nil {
+		return nil, err
+	}
 
 	return &Metrics{
 		tripsCreated:     created,
@@ -54,6 +59,7 @@ func NewMetrics() (*Metrics, error) {
 		positionsSaved:   positionsSaved,
 		eventsPublished:  eventsPublished,
 		commandsConsumed: commandsConsumed,
+		consumerLag:      consumerLag,
 	}, nil
 }
 
@@ -82,4 +88,8 @@ func (m *Metrics) IncCommandsConsumed(ctx context.Context, result string) {
 	m.commandsConsumed.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("result", result),
 	))
+}
+
+func (m *Metrics) SetConsumerLag(ctx context.Context, lag int64) {
+	m.consumerLag.Record(ctx, lag)
 }

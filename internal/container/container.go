@@ -2,6 +2,7 @@ package container
 
 import (
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -32,6 +33,7 @@ type Container struct {
 	Consumer     *tripcommands.Consumer
 	Producer     *kafka.Producer
 	PushClient   *push.GRPCClient
+	LagMonitor   *kafka.LagMonitor
 }
 
 func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
@@ -41,7 +43,7 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 	brokers := strings.Split(cfg.BrokerBrokers, ",")
 	producer := kafka.NewProducer(brokers, cfg.TripEventsTopic)
 
-	pushClient, _ := push.NewGRPCClient(cfg.PushGRPCAddr)
+	pushClient, _ := push.NewGRPCClient(cfg.PushGRPCAddr, cfg.PushRequestTimeout)
 
 	baseMetrics, _ := telemetry.NewMetrics()
 	posMetrics, _ := positions.NewOTelMetrics()
@@ -76,6 +78,14 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 		baseMetrics,
 	)
 
+	lagMonitor := kafka.NewLagMonitor(
+		brokers,
+		cfg.ConsumerGroup,
+		cfg.TripCommandsTopic,
+		baseMetrics,
+		10*time.Second,
+	)
+
 	return &Container{
 		CreateTrip:   createUc,
 		GetTrip:      getUc,
@@ -87,5 +97,6 @@ func New(pool *pgxpool.Pool, cfg *config.Config) *Container {
 		Consumer:     consumer,
 		Producer:     producer,
 		PushClient:   pushClient,
+		LagMonitor:   lagMonitor,
 	}
 }

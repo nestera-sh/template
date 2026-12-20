@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,10 @@ type Consumer struct {
 	repo          tripRepo
 	txMgr         txManager
 	metrics       Metrics
+
+	partitionChans map[int]chan kafka.Message
+	mu             sync.Mutex
+	wg             sync.WaitGroup
 }
 
 func NewConsumer(
@@ -62,12 +67,13 @@ func NewConsumer(
 		Balancer: &kafka.LeastBytes{},
 	}
 	return &Consumer{
-		reader:        reader,
-		dlqWriter:     dlqWriter,
-		createUseCase: uc,
-		repo:          repo,
-		txMgr:         txMgr,
-		metrics:       metrics,
+		reader:         reader,
+		dlqWriter:      dlqWriter,
+		createUseCase:  uc,
+		repo:           repo,
+		txMgr:          txMgr,
+		metrics:        metrics,
+		partitionChans: make(map[int]chan kafka.Message),
 	}
 }
 
@@ -88,6 +94,25 @@ type CreateTripCommand struct {
 
 func (c *Consumer) Start(ctx context.Context) {
 	slog.Info("consumer started")
+
+	go c.dispatch(ctx)
+
+	<-ctx.Done()
+	slog.Info("consumer stopping...")
+
+	c.mu.Lock()
+	for _, ch := range c.partitionChans {
+		close(ch)
+	}
+	c.mu.Unlock()
+
+	c.wg.Wait()
+	_ = c.reader.Close()
+	_ = c.dlqWriter.Close()
+	slog.Info("consumer stopped")
+}
+
+func (c *Consumer) dispatch(ctx context.Context) {
 	for {
 		msg, err := c.reader.FetchMessage(ctx)
 		if err != nil {
@@ -97,16 +122,41 @@ func (c *Consumer) Start(ctx context.Context) {
 			slog.Error("failed to fetch message", "err", err)
 			continue
 		}
+		c.sendToPartition(msg)
+	}
+}
 
-		if err := c.ProcessMessage(ctx, msg.Value); err != nil {
-			slog.Error("failed to handle message, sending to DLQ", "err", err)
-			c.SendToDLQ(ctx, msg, err)
+func (c *Consumer) sendToPartition(msg kafka.Message) {
+	c.mu.Lock()
+	ch, ok := c.partitionChans[msg.Partition]
+	if !ok {
+		ch = make(chan kafka.Message, 16)
+		c.partitionChans[msg.Partition] = ch
+		c.wg.Add(1)
+		go func(part int, ch chan kafka.Message) {
+			defer c.wg.Done()
+			c.workerPartition(part, ch)
+		}(msg.Partition, ch)
+	}
+	c.mu.Unlock()
+
+	ch <- msg
+}
+
+func (c *Consumer) workerPartition(partition int, ch chan kafka.Message) {
+	slog.Info("partition worker started", "partition", partition)
+	for msg := range ch {
+		if err := c.ProcessMessage(context.Background(), msg.Value); err != nil {
+			slog.Error("failed to handle message, sending to DLQ",
+				"err", err, "partition", partition, "offset", msg.Offset)
+			c.SendToDLQ(context.Background(), msg, err)
 		}
 
-		if err := c.reader.CommitMessages(ctx, msg); err != nil {
-			slog.Error("failed to commit message", "err", err)
+		if err := c.reader.CommitMessages(context.Background(), msg); err != nil {
+			slog.Error("failed to commit message", "err", err, "partition", partition, "offset", msg.Offset)
 		}
 	}
+	slog.Info("partition worker stopped", "partition", partition)
 }
 
 func (c *Consumer) ProcessMessage(ctx context.Context, body []byte) error {
@@ -163,13 +213,14 @@ func (c *Consumer) ProcessMessage(ctx context.Context, body []byte) error {
 }
 
 func (c *Consumer) SendToDLQ(ctx context.Context, msg kafka.Message, err error) {
-	headers := make([]kafka.Header, 0, len(msg.Headers)+5)
+	headers := make([]kafka.Header, 0, len(msg.Headers)+6)
 	headers = append(headers, msg.Headers...)
 
 	headers = append(headers,
 		kafka.Header{Key: "dlq.reason", Value: []byte("handle_error")},
 		kafka.Header{Key: "dlq.error", Value: []byte(err.Error())},
 		kafka.Header{Key: "dlq.original_topic", Value: []byte(msg.Topic)},
+		kafka.Header{Key: "dlq.original_partition", Value: fmt.Appendf(nil, "%d", msg.Partition)},
 		kafka.Header{Key: "dlq.original_offset", Value: fmt.Appendf(nil, "%d", msg.Offset)},
 		kafka.Header{Key: "dlq.occurred_at", Value: []byte(time.Now().UTC().Format(time.RFC3339))},
 	)
@@ -180,6 +231,5 @@ func (c *Consumer) SendToDLQ(ctx context.Context, msg kafka.Message, err error) 
 }
 
 func (c *Consumer) Close() error {
-	_ = c.reader.Close()
-	return c.dlqWriter.Close()
+	return nil
 }
