@@ -24,13 +24,28 @@ type Config struct {
 	PositionQueueSize     int
 	PushHTTPURL           string
 	PushRequestTimeout    time.Duration
+
+	GRPCAddr             string
+	PushGRPCAddr         string
+	BrokerBrokers        string
+	TripEventsTopic      string
+	TripCommandsTopic    string
+	TripCommandsDLQTopic string
+	ConsumerGroup        string
 }
 
 func Load() (*Config, error) {
 	cfg := &Config{
-		HTTPAddr:    getEnv("HTTP_ADDR", ":8080"),
-		LogLevel:    getEnv("LOG_LEVEL", "info"),
-		DatabaseURL: os.Getenv("DATABASE_URL"),
+		HTTPAddr:             getEnv("HTTP_ADDR", ":8080"),
+		LogLevel:             getEnv("LOG_LEVEL", "info"),
+		DatabaseURL:          os.Getenv("DATABASE_URL"),
+		GRPCAddr:             getEnv("GRPC_ADDR", ":9091"),
+		PushGRPCAddr:         os.Getenv("PUSH_GRPC_ADDR"),
+		BrokerBrokers:        os.Getenv("BROKER_BROKERS"),
+		TripEventsTopic:      getEnv("TRIP_EVENTS_TOPIC", "trip.events.v1"),
+		TripCommandsTopic:    getEnv("TRIP_COMMANDS_TOPIC", "trip.commands.v1"),
+		TripCommandsDLQTopic: getEnv("TRIP_COMMANDS_DLQ_TOPIC", "trip.commands.v1.dlq"),
+		ConsumerGroup:        getEnv("CONSUMER_GROUP", "trip-service"),
 	}
 
 	shutdownTimeout, err := getEnvDuration("SHUTDOWN_TIMEOUT", 10*time.Second)

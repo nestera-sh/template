@@ -27,7 +27,6 @@ func New(uc useCase) *Handler {
 	return &Handler{uc: uc}
 }
 
-// для строгой валидации  JSON
 type createTripRequest struct {
 	UserID     *uuid.UUID `json:"user_id"`
 	DriverID   *uuid.UUID `json:"driver_id"`

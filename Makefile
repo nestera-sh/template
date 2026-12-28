@@ -20,6 +20,11 @@ generate:
 	mkdir -p internal/generated
 	go tool oapi-codegen -generate types,chi-server -package api \
 	  -o internal/generated/api.gen.go contracts/openapi/trip-service.openapi.yaml
+	protoc \
+	  --go_out=internal/generated --go_opt=paths=source_relative \
+	  --go-grpc_out=internal/generated --go-grpc_opt=paths=source_relative \
+	  -I contracts/proto \
+	  contracts/proto/trip/v1/trip_service.proto
 	go generate ./...
 lint:
 	golangci-lint run ./...
